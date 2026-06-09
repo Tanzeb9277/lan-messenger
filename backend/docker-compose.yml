@@ -7,7 +7,7 @@ services:
     environment:
       - DATABASE_URL=postgresql://postgres:postgres@db:5432/lanmessenger
       - JWT_SECRET=your_dev_secret_here
-      - CORS_ORIGIN=http://localhost:3000
+      - CORS_ORIGIN=lan
     depends_on:
       db:
         condition: service_healthy

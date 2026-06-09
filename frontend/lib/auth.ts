@@ -1,4 +1,4 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+import { getBackendUrl } from "./backend-url";
 
 export interface AuthResponse {
   token: string;
@@ -6,41 +6,41 @@ export interface AuthResponse {
 }
 
 export async function login(username: string, password: string): Promise<AuthResponse> {
-  const res = await fetch(`${API_URL}/api/auth/login`, {
+  const res = await fetch(`${getBackendUrl()}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
-  
+
   if (!res.ok) {
     const error = await res.json();
     throw new Error(error.error || "Login failed");
   }
-  
+
   return res.json();
 }
 
 export async function register(username: string, password: string): Promise<AuthResponse> {
-  const res = await fetch(`${API_URL}/api/auth/register`, {
+  const res = await fetch(`${getBackendUrl()}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
-  
+
   if (!res.ok) {
     const error = await res.json();
     throw new Error(error.error || "Registration failed");
   }
-  
+
   return res.json();
 }
 
 export function getStoredAuth(): { token: string; username: string } | null {
   if (typeof window === "undefined") return null;
-  
+
   const token = localStorage.getItem("token");
   const username = localStorage.getItem("username");
-  
+
   if (token && username) {
     return { token, username };
   }

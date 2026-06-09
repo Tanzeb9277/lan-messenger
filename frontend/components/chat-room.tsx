@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "./auth-provider";
+import { SyncedYouTubePlayer } from "./synced-youtube-player";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LogOut, Play, Square, Send, Youtube } from "lucide-react";
+import type { YouTubeShareState } from "@/lib/youtube-player-api";
 
 interface FloatingMessage {
   id: string;
@@ -14,18 +16,12 @@ interface FloatingMessage {
   startTime: number;
 }
 
-interface YouTubeShare {
-  videoId: string;
-  sharedBy: string;
-}
-
-// Extract YouTube video ID from various URL formats
 function extractYouTubeId(url: string): string | null {
   const patterns = [
     /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([^&\n?#]+)/,
     /^([a-zA-Z0-9_-]{11})$/,
   ];
-  
+
   for (const pattern of patterns) {
     const match = url.match(pattern);
     if (match) return match[1];
@@ -33,17 +29,20 @@ function extractYouTubeId(url: string): string | null {
   return null;
 }
 
-const ROOM_ID = 1; // Default "general" room
+const ROOM_ID = 1;
 
 export function ChatRoom() {
   const { socket, username, logout } = useAuth();
   const [message, setMessage] = useState("");
   const [floatingMessages, setFloatingMessages] = useState<FloatingMessage[]>([]);
-  const [youtubeShare, setYoutubeShare] = useState<YouTubeShare | null>(null);
+  const [youtubeShare, setYoutubeShare] = useState<YouTubeShareState | null>(null);
   const [youtubeUrl, setYoutubeUrl] = useState("");
-  const [isSharing, setIsSharing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<number | null>(null);
+
+  const handleShareStateUpdate = useCallback((state: YouTubeShareState) => {
+    setYoutubeShare(state);
+  }, []);
 
   const addFloatingMessage = (msg: { id: number; content: string; username: string }) => {
     const newFloating: FloatingMessage = {
@@ -67,9 +66,33 @@ export function ChatRoom() {
       addFloatingMessage(msg);
     };
 
-    const onYoutubeShare = (data: YouTubeShare | null) => {
-      setYoutubeShare(data);
-      setIsSharing(!!data);
+    const onYoutubeShare = (data: YouTubeShareState | null) => {
+      if (!data) {
+        setYoutubeShare(null);
+        return;
+      }
+      setYoutubeShare({
+        videoId: data.videoId,
+        sharedBy: data.sharedBy,
+        currentTime: data.currentTime ?? 0,
+        isPlaying: data.isPlaying ?? true,
+      });
+    };
+
+    const onYoutubeSync = (data: {
+      videoId: string;
+      currentTime: number;
+      isPlaying: boolean;
+      sharedBy?: string;
+    }) => {
+      setYoutubeShare((prev) => {
+        if (!prev || prev.videoId !== data.videoId) return prev;
+        return {
+          ...prev,
+          currentTime: data.currentTime,
+          isPlaying: data.isPlaying,
+        };
+      });
     };
 
     const onConnect = () => {
@@ -80,6 +103,7 @@ export function ChatRoom() {
     socket.on("message_history", onHistory);
     socket.on("new_message", onNewMessage);
     socket.on("youtube_share", onYoutubeShare);
+    socket.on("youtube_sync", onYoutubeSync);
 
     if (socket.connected) {
       socket.emit("join_room", ROOM_ID);
@@ -90,12 +114,12 @@ export function ChatRoom() {
       socket.off("message_history", onHistory);
       socket.off("new_message", onNewMessage);
       socket.off("youtube_share", onYoutubeShare);
+      socket.off("youtube_sync", onYoutubeSync);
     };
   }, [socket]);
 
-  // Animation loop for floating messages
   useEffect(() => {
-    const FLOAT_DURATION = 10000; // 10 seconds to float from bottom to top
+    const FLOAT_DURATION = 10000;
 
     const animate = () => {
       const now = Date.now();
@@ -123,11 +147,20 @@ export function ChatRoom() {
 
   const startYouTubeShare = () => {
     const videoId = extractYouTubeId(youtubeUrl);
-    if (!videoId || !socket) return;
+    if (!videoId || !socket || !username) return;
 
-    socket.emit("youtube_share", { videoId, sharedBy: username });
-    setYoutubeShare({ videoId, sharedBy: username! });
-    setIsSharing(true);
+    socket.emit("youtube_share", {
+      videoId,
+      sharedBy: username,
+      currentTime: 0,
+      isPlaying: true,
+    });
+    setYoutubeShare({
+      videoId,
+      sharedBy: username,
+      currentTime: 0,
+      isPlaying: true,
+    });
     setYoutubeUrl("");
   };
 
@@ -135,26 +168,34 @@ export function ChatRoom() {
     if (!socket) return;
     socket.emit("youtube_share", null);
     setYoutubeShare(null);
-    setIsSharing(false);
   };
 
   const updateYouTubeShare = () => {
     const videoId = extractYouTubeId(youtubeUrl);
-    if (!videoId || !socket || !isSharing) return;
+    if (!videoId || !socket || !username || !youtubeShare) return;
 
-    socket.emit("youtube_share", { videoId, sharedBy: username });
-    setYoutubeShare({ videoId, sharedBy: username! });
+    socket.emit("youtube_share", {
+      videoId,
+      sharedBy: username,
+      currentTime: 0,
+      isPlaying: true,
+    });
+    setYoutubeShare({
+      videoId,
+      sharedBy: username,
+      currentTime: 0,
+      isPlaying: true,
+    });
     setYoutubeUrl("");
   };
 
   const FLOAT_DURATION = 10000;
 
   return (
-    <div 
+    <div
       ref={containerRef}
       className="relative min-h-screen bg-background overflow-hidden"
     >
-      {/* Header */}
       <header className="fixed top-0 left-0 right-0 z-50 bg-card/80 backdrop-blur-sm border-b px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="h-8 w-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-bold text-sm">
@@ -168,14 +209,17 @@ export function ChatRoom() {
         </Button>
       </header>
 
-      {/* YouTube Embed Area */}
       <div className="pt-16 pb-24 flex flex-col items-center justify-center min-h-screen p-4">
-        {youtubeShare ? (
+        {youtubeShare && socket ? (
           <div className="w-full max-w-4xl">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Youtube className="h-4 w-4 text-red-500" />
-                <span>Shared by <strong>{youtubeShare.sharedBy}</strong></span>
+                <span>
+                  Shared by <strong>{youtubeShare.sharedBy}</strong>
+                  <span className="mx-2 text-border">|</span>
+                  {youtubeShare.isPlaying ? "Playing" : "Paused"} — synced for everyone
+                </span>
               </div>
               {youtubeShare.sharedBy === username && (
                 <Button variant="destructive" size="sm" onClick={stopYouTubeShare}>
@@ -184,17 +228,15 @@ export function ChatRoom() {
                 </Button>
               )}
             </div>
-            <div className="relative w-full aspect-video rounded-lg overflow-hidden shadow-2xl bg-black">
-              <iframe
-                src={`https://www.youtube.com/embed/${youtubeShare.videoId}?autoplay=1`}
-                title="Shared YouTube Video"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="absolute inset-0 w-full h-full"
-              />
-            </div>
-            
-            {/* Update URL while sharing */}
+
+            <SyncedYouTubePlayer
+              socket={socket}
+              roomId={ROOM_ID}
+              share={youtubeShare}
+              username={username}
+              onSyncFromServer={handleShareStateUpdate}
+            />
+
             {youtubeShare.sharedBy === username && (
               <div className="mt-4 flex gap-2">
                 <Input
@@ -215,7 +257,9 @@ export function ChatRoom() {
             <div className="space-y-2">
               <Youtube className="h-16 w-16 mx-auto text-muted-foreground/50" />
               <h2 className="text-xl font-semibold">No video is being shared</h2>
-              <p className="text-muted-foreground">Share a YouTube video for everyone in the room to watch together</p>
+              <p className="text-muted-foreground">
+                Share a YouTube video — play, pause, and seek stay in sync for everyone in the room
+              </p>
             </div>
             <div className="flex gap-2 max-w-md mx-auto">
               <Input
@@ -234,12 +278,12 @@ export function ChatRoom() {
         )}
       </div>
 
-      {/* Floating Messages */}
       {floatingMessages.map((msg) => {
         const elapsed = Date.now() - msg.startTime;
         const progress = elapsed / FLOAT_DURATION;
         const bottom = progress * 100;
-        const opacity = progress < 0.1 ? progress * 10 : progress > 0.8 ? (1 - progress) * 5 : 1;
+        const opacity =
+          progress < 0.1 ? progress * 10 : progress > 0.8 ? (1 - progress) * 5 : 1;
 
         return (
           <div
@@ -259,8 +303,7 @@ export function ChatRoom() {
         );
       })}
 
-      {/* Message Input */}
-      <form 
+      <form
         onSubmit={sendMessage}
         className="fixed bottom-0 left-0 right-0 z-50 bg-card/80 backdrop-blur-sm border-t p-4"
       >

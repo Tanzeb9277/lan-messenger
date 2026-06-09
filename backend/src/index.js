@@ -2,25 +2,26 @@ import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
+import os from 'os';
 import authRoutes from './routes/auth.js';
 import { verifyToken } from './middleware/auth.js';
+import { resolveCorsOrigin } from './cors.js';
 import db from './db/client.js';
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
-const CORS_ORIGIN = process.env.CORS_ORIGIN || true;
 
 const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: CORS_ORIGIN,
+    origin: resolveCorsOrigin,
     methods: ['GET', 'POST'],
   },
 });
 
 const youtubeByRoom = new Map();
 
-app.use(cors({ origin: CORS_ORIGIN }));
+app.use(cors({ origin: resolveCorsOrigin }));
 app.use(express.json());
 app.use('/api/auth', authRoutes);
 
@@ -95,8 +96,38 @@ io.on('connection', (socket) => {
 
     if (!data.videoId || !data.sharedBy) return;
 
-    youtubeByRoom.set(roomKey, { videoId: data.videoId, sharedBy: data.sharedBy });
-    io.to(roomKey).emit('youtube_share', { videoId: data.videoId, sharedBy: data.sharedBy });
+    const state = {
+      videoId: data.videoId,
+      sharedBy: data.sharedBy,
+      currentTime: data.currentTime ?? 0,
+      isPlaying: data.isPlaying ?? true,
+      updatedAt: Date.now(),
+    };
+    youtubeByRoom.set(roomKey, state);
+    io.to(roomKey).emit('youtube_share', state);
+  });
+
+  socket.on('youtube_sync', (data) => {
+    const roomId = socket.data.roomId;
+    if (roomId == null || !data?.videoId) return;
+
+    const roomKey = String(roomId);
+    const state = youtubeByRoom.get(roomKey);
+    if (!state || state.videoId !== data.videoId) return;
+
+    state.currentTime = data.currentTime ?? state.currentTime;
+    state.isPlaying = data.isPlaying ?? state.isPlaying;
+    state.updatedAt = Date.now();
+    youtubeByRoom.set(roomKey, state);
+
+    const payload = {
+      videoId: state.videoId,
+      currentTime: state.currentTime,
+      isPlaying: state.isPlaying,
+      updatedBy: socket.user.username,
+    };
+
+    socket.to(roomKey).emit('youtube_sync', payload);
   });
 
   socket.on('typing', ({ roomId }) => {
@@ -108,6 +139,19 @@ io.on('connection', (socket) => {
   });
 });
 
-httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on port ${PORT}`);
-});
+function logLanAddresses() {
+  const ips = [];
+  for (const iface of Object.values(os.networkInterfaces())) {
+    if (!iface) continue;
+    for (const net of iface) {
+      if (net.family === 'IPv4' && !net.internal) ips.push(net.address);
+    }
+  }
+  console.log(`API listening on http://0.0.0.0:${PORT}`);
+  if (ips.length) {
+    console.log('Other devices can reach the API at:');
+    for (const ip of ips) console.log(`  http://${ip}:${PORT}`);
+  }
+}
+
+httpServer.listen(PORT, '0.0.0.0', logLanAddresses);
